@@ -590,3 +590,15 @@
   .calc-section h3 { margin: 0 0 6px; font-size: 1.02rem; color: var(--primary-ink); }
   .calc-table td { vertical-align: top; }
   .calc-table .calc-name { font-weight: 600; white-space: nowrap; }
+
+
+  /* ---------- Management Report: Pending Requests tab ---------- */
+  .mr-tabs { flex-wrap: wrap; }
+  .mr-pend-table th, .mr-pend-table td { text-align: left; vertical-align: top; }
+  .mr-pend-table td { white-space: normal; min-width: 84px; }
+  .mr-pend-table td:first-child { min-width: 0; }
+  .mr-pl-bold { font-weight: 700; white-space: nowrap; }
+  .mr-pl-muted { color: var(--muted); font-size: 0.82rem; }
+  .mr-pl-bad { color: #c8463b; font-weight: 700; font-size: 0.82rem; }
+  .mr-pl-pill { background: #fbe4e1; color: #c8463b; font-weight: 700; font-size: 0.8rem; border-radius: 10px; padding: 1px 9px; }
+  .mr-pend-bad { color: #c8463b; }

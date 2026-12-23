@@ -3358,6 +3358,354 @@
     downloadCsv_('Management_Report_' + data.period.from + (data.period.to !== data.period.from ? '_to_' + data.period.to : ''), null, rows);
   }
 
+  // ----- Pending Requests (vehicle not yet allotted): every open request, no date limit -----
+
+  var PR_TITLE = 'Pending Request Report';
+  var PR_NOTE = 'All requests with status Pending or Approved that have no vehicle allotted yet, whatever date they were raised. Overdue = required date and time has already passed. Waiting = time since the request was raised.';
+  var PR_C = { brand: '#f8a51a', ink: '#0b2014', muted: '#5f6b7a', band: '#e6f0e9', line: '#dce2ea', soft: '#eceeef', bad: '#c8463b', badSoft: '#fbe4e1' };
+
+  // India wall-clock time is kept in the UTC fields, so it is right on any device
+  function prNowMs_() { return Date.now() + 330 * 60000; }
+
+  // 'dd/MM/yyyy' or 'yyyy-MM-dd', plus '14:30:00' or '02:30 PM' -> ms, or null
+  function prMs_(dateText, timeText) {
+    var iso = toIsoLoose_(dateText);
+    if (!iso) return null;
+    var t = String(timeText || '').match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+    var p = iso.split('-'), h = 0, m = 0;
+    if (t) {
+      h = Number(t[1]); m = Number(t[2]);
+      if (t[3]) h = (h % 12) + (t[3].toUpperCase() === 'PM' ? 12 : 0);
+    }
+    return Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]), h, m);
+  }
+
+  function prNice_(ms) {
+    if (ms === null) return '–';
+    var d = new Date(ms), h = d.getUTCHours();
+    return mrPad2_(d.getUTCDate()) + '-' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()] + '-' + d.getUTCFullYear() +
+      ' ' + mrPad2_(h % 12 || 12) + ':' + mrPad2_(d.getUTCMinutes()) + (h < 12 ? ' AM' : ' PM');
+  }
+
+  // Turns the request list into the report: only vehicle-not-allotted rows, earliest required first
+  function prBuild_(requests, nowMs, deptId, deptName) {
+    var rows = requests.filter(function (r) {
+      return r.allocatable && (!deptId || String(r.departmentId).trim() === deptId);
+    }).map(function (r) {
+      var raised = prMs_(r.requestDateTime, String(r.requestDateTime || '').replace(/^\S+\s*/, ''));
+      // A request without a time counts as due at the end of that day
+      var required = prMs_(r.requiredDate, r.requiredTime || '23:59');
+      return {
+        id: String(r.requestId), raised: raised, required: required,
+        by: String(r.requestedByName || ''), mobile: String(r.requestedByMobile || ''), dept: String(r.departmentName || ''),
+        from: String(r.fromLocationName || ''), to: String(r.toLocationName || ''),
+        type: String(r.requiredType || ''), subType: String(r.requiredSubType || ''), load: String(r.requiredCapacity || ''),
+        purpose: String(r.purpose || ''), goods: String(r.goodsDescription || ''), remarks: String(r.remarks || ''),
+        priority: String(r.priority || 'Normal'), urgent: /^urgent$/i.test(String(r.priority || '').trim()),
+        waiting: raised === null ? null : Math.max(0, nowMs - raised),
+        overdue: required !== null && required < nowMs ? nowMs - required : 0
+      };
+    }).sort(function (a, b) {
+      var x = a.required === null ? Infinity : a.required, y = b.required === null ? Infinity : b.required;
+      return x === y ? (a.id < b.id ? -1 : 1) : (x < y ? -1 : 1);
+    });
+    var longest = null;
+    rows.forEach(function (r) { if (r.waiting !== null && (longest === null || r.waiting > longest)) longest = r.waiting; });
+    return {
+      rows: rows, asOn: prNice_(nowMs), deptName: deptName || 'All Departments',
+      kpis: [
+        { label: 'Total Pending', value: String(rows.length), note: 'Vehicle not yet allotted' },
+        { label: 'Urgent', value: String(rows.filter(function (r) { return r.urgent; }).length), note: 'Priority marked Urgent' },
+        { label: 'Overdue', value: String(rows.filter(function (r) { return r.overdue; }).length), note: 'Required time already passed', bad: true },
+        { label: 'Longest Waiting', value: mrDur_(longest), note: 'Since the request was raised' }
+      ]
+    };
+  }
+
+  // One definition of the columns, used by the screen, the PDF and the image.
+  // get() returns lines: { t: text, k: 'bold' | 'muted' | 'bad' | 'pill' }
+  var PR_COLS = [
+    { h: 'S.No', w: 34, get: function (r, i) { return [{ t: String(i + 1) }]; } },
+    { h: 'Request ID', w: 76, get: function (r) { return [{ t: r.id, k: 'bold' }]; } },
+    { h: 'Requested On', w: 86, get: function (r) { return [{ t: prNice_(r.raised) }]; } },
+    { h: 'Requested By', w: 116, get: function (r) { return [{ t: r.by }, { t: r.mobile, k: 'muted' }]; } },
+    { h: 'Department', w: 100, get: function (r) { return [{ t: r.dept || '–' }]; } },
+    { h: 'From → To', w: 172, get: function (r) { return [{ t: r.from }, { t: '→ ' + r.to }]; } },
+    { h: 'Required On', w: 104, get: function (r) { return [{ t: prNice_(r.required), k: 'bold' }, { t: r.overdue ? 'Overdue ' + mrDur_(r.overdue) : '', k: 'bad' }]; } },
+    { h: 'Vehicle / Load', w: 98, get: function (r) { return [{ t: r.type + (r.subType ? ' (' + r.subType + ')' : '') }, { t: r.load ? 'Count: ' + r.load : '', k: 'muted' }]; } },
+    { h: 'Purpose', w: 144, get: function (r) { return [{ t: r.purpose }, { t: r.goods, k: 'muted' }]; } },
+    { h: 'Priority', w: 64, get: function (r) { return [{ t: r.priority, k: r.urgent ? 'pill' : '' }]; } },
+    { h: 'Waiting', w: 65, get: function (r) { return [{ t: mrDur_(r.waiting), k: 'bold' }]; } }
+  ];
+
+  function prRenderScreen_(out, rep) {
+    var doc = el('div', 'mr-doc');
+    doc.appendChild(el('div', 'mr-title', PR_TITLE));
+    doc.appendChild(el('div', 'mr-rule'));
+    var bar = el('div', 'mr-filterbar');
+    [['As on: ', rep.asOn], ['Department: ', rep.deptName]].forEach(function (x) {
+      var d = el('div', '', x[0]); d.appendChild(el('b', '', x[1])); bar.appendChild(d);
+    });
+    doc.appendChild(bar);
+    var g = mrKpiGrid_(4);
+    g.style.marginTop = '14px';
+    rep.kpis.forEach(function (k) {
+      var card = mrKpi_(k.label, k.value, mrNote_(k.note));
+      if (k.bad && k.value !== '0') card.querySelector('.mr-kpi-value').classList.add('mr-pend-bad');
+      g.appendChild(card);
+    });
+    doc.appendChild(g);
+    doc.appendChild(mrSection_('Vehicle Not Yet Allotted', 'earliest required date first'));
+
+    var wrap = el('div', 'mr-table-wrap table-wrap'), t = el('table', 'mr-table mr-pend-table');
+    var thead = el('thead'), htr = el('tr'), tb = el('tbody');
+    PR_COLS.forEach(function (c) { htr.appendChild(el('th', '', c.h)); });
+    thead.appendChild(htr); t.appendChild(thead);
+    tb.id = 'mrPendBody';
+    t.appendChild(tb); wrap.appendChild(t); doc.appendChild(wrap);
+    doc.appendChild(el('div', 'mr-foot', PR_NOTE));
+    out.appendChild(doc);
+
+    if (!rep.rows.length) {
+      var tr0 = el('tr'), td0 = el('td', '', 'No pending requests. Every request has a vehicle allotted.');
+      td0.colSpan = PR_COLS.length; tr0.appendChild(td0); tb.appendChild(tr0);
+      return;
+    }
+    pagedRender_('mrPendBody', rep.rows, function (pageRows) {
+      tb.textContent = '';
+      pageRows.forEach(function (r) {
+        var tr = el('tr'), i = rep.rows.indexOf(r);
+        PR_COLS.forEach(function (c) {
+          var td = el('td');
+          c.get(r, i).forEach(function (ln) {
+            if (!ln.t) return;
+            var d = el('div');
+            d.appendChild(el('span', ln.k ? 'mr-pl-' + ln.k : '', ln.t));
+            td.appendChild(d);
+          });
+          tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+    });
+  }
+
+  // --- Drawing the report (C&B theme, no logos) on a canvas; the PDF and the image share it ---
+
+  var PR_W = 1123, PR_H = 794, PR_M = 32, PR_LH = 14;   // A4 landscape at 96 dpi
+  var PR_HEAD_FIRST = 254, PR_HEAD_NEXT = 50, PR_TH = 26, PR_FOOT = 58;
+
+  function prFont_(size, weight) { return (weight || 400) + ' ' + size + 'px "Segoe UI", system-ui, Roboto, Arial, sans-serif'; }
+
+  function prWrap_(ctx, text, width) {
+    var lines = [], line = '';
+    String(text).split(/\s+/).forEach(function (word) {
+      if (!word) return;
+      var next = line ? line + ' ' + word : word;
+      if (ctx.measureText(next).width <= width) { line = next; return; }
+      if (line) lines.push(line);
+      // A single word longer than the column is cut into pieces
+      while (ctx.measureText(word).width > width && word.length > 1) {
+        var n = word.length - 1;
+        while (n > 1 && ctx.measureText(word.slice(0, n)).width > width) n--;
+        lines.push(word.slice(0, n));
+        word = word.slice(n);
+      }
+      line = word;
+    });
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  function prLineFont_(k) { return prFont_(k === 'muted' ? 10 : 10.5, k === 'bold' || k === 'bad' || k === 'pill' ? 700 : 400); }
+
+  // Wraps every cell once, giving each row its height
+  function prMeasure_(rep) {
+    var ctx = document.createElement('canvas').getContext('2d');
+    return rep.rows.map(function (r, i) {
+      var most = 1;
+      var cells = PR_COLS.map(function (c) {
+        var lines = [];
+        c.get(r, i).forEach(function (ln) {
+          if (!ln.t) return;
+          ctx.font = prLineFont_(ln.k);
+          prWrap_(ctx, ln.t, c.w - (ln.k === 'pill' ? 20 : 12)).forEach(function (t) { lines.push({ t: t, k: ln.k }); });
+        });
+        if (lines.length > most) most = lines.length;
+        return lines;
+      });
+      return { cells: cells, h: most * PR_LH + 11 };
+    });
+  }
+
+  // Splits the measured rows into pages that are at most pageH high
+  function prPaginate_(rows, pageH) {
+    var pages = [[]], used = PR_HEAD_FIRST + PR_TH + PR_FOOT;
+    rows.forEach(function (r) {
+      if (used + r.h > pageH && pages[pages.length - 1].length) {
+        pages.push([]);
+        used = PR_HEAD_NEXT + PR_TH + PR_FOOT;
+      }
+      pages[pages.length - 1].push(r);
+      used += r.h;
+    });
+    return pages;
+  }
+
+  function prRound_(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function prDrawPage_(rep, rows, pageNo, pageCount, height, scale) {
+    var cv = document.createElement('canvas');
+    cv.width = Math.floor(PR_W * scale); cv.height = Math.floor(height * scale);
+    var ctx = cv.getContext('2d');
+    if (!ctx) throw new Error('canvas');
+    ctx.scale(scale, scale);
+    ctx.textBaseline = 'alphabetic';
+    var inner = PR_W - PR_M * 2, right = PR_W - PR_M;
+    function text(t, x, y, font, color, align) { ctx.font = font; ctx.fillStyle = color || PR_C.ink; ctx.textAlign = align || 'left'; ctx.fillText(t, x, y); }
+    function rect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); }
+    function pair(label, value, x, y, align) {
+      var a = prFont_(12), b = prFont_(12, 700);
+      ctx.font = b; var bw = ctx.measureText(value).width;
+      ctx.font = a; var aw = ctx.measureText(label).width;
+      var left = align === 'right' ? x - aw - bw : x;
+      text(label, left, y, a); text(value, left + aw, y, b);
+    }
+    rect(0, 0, PR_W, height, '#ffffff');
+
+    var y;
+    if (pageNo === 1) {
+      text(MR_COMPANY, PR_W / 2, 50, '900 26px "Segoe UI Black", "Segoe UI", system-ui, Roboto, Arial, sans-serif', PR_C.ink, 'center');
+      rect(PR_M, 63, inner, 3, PR_C.brand);
+      text(PR_TITLE, PR_W / 2, 92, prFont_(19, 700), PR_C.ink, 'center');
+      ctx.fillStyle = PR_C.band; prRound_(ctx, PR_M, 104, inner, 28, 6); ctx.fill();
+      pair('As on: ', rep.asOn, PR_M + 12, 122);
+      pair('Department: ', rep.deptName, right - 12, 122, 'right');
+      var gap = 12, tw = (inner - gap * 3) / 4;
+      rep.kpis.forEach(function (k, i) {
+        var x = PR_M + i * (tw + gap);
+        ctx.strokeStyle = PR_C.line; ctx.lineWidth = 1; prRound_(ctx, x + 0.5, 142.5, tw - 1, 74, 10); ctx.stroke();
+        text(k.label, x + 14, 161, prFont_(12.5, 600));
+        text(k.value, x + 14, 189, '900 26px "Segoe UI Black", "Segoe UI", system-ui, Roboto, Arial, sans-serif', k.bad && k.value !== '0' ? PR_C.bad : PR_C.ink);
+        text(k.note, x + 14, 207, prFont_(11), PR_C.muted);
+      });
+      text('Vehicle Not Yet Allotted', PR_M, 240, prFont_(15, 700));
+      text('earliest required date first', right, 240, prFont_(11), PR_C.muted, 'right');
+      y = PR_HEAD_FIRST;
+    } else {
+      text(PR_TITLE, PR_M, 34, prFont_(12, 700));
+      text('As on ' + rep.asOn + ' · ' + rep.deptName, right, 34, prFont_(11), PR_C.muted, 'right');
+      y = PR_HEAD_NEXT;
+    }
+    rect(PR_M, y - 8, inner, 2, PR_C.brand);
+
+    rect(PR_M, y, inner, PR_TH, PR_C.brand);
+    var cx = PR_M;
+    PR_COLS.forEach(function (c) { text(c.h, cx + 6, y + 17, prFont_(11, 700)); cx += c.w; });
+    y += PR_TH;
+
+    rows.forEach(function (r) {
+      var x = PR_M;
+      r.cells.forEach(function (lines, ci) {
+        lines.forEach(function (ln, li) {
+          var ly = y + 16 + li * PR_LH, font = prLineFont_(ln.k), tx = x + 6;
+          if (ln.k === 'pill') {
+            ctx.font = font;
+            ctx.fillStyle = PR_C.badSoft; prRound_(ctx, tx, ly - 11, ctx.measureText(ln.t).width + 12, 15, 7); ctx.fill();
+            tx += 6;
+          }
+          text(ln.t, tx, ly, font, ln.k === 'muted' ? PR_C.muted : (ln.k === 'bad' || ln.k === 'pill' ? PR_C.bad : PR_C.ink));
+        });
+        x += PR_COLS[ci].w;
+      });
+      y += r.h;
+      rect(PR_M, y - 1, inner, 1, PR_C.soft);
+    });
+
+    text(PR_NOTE, PR_M, height - 38, prFont_(9.5), PR_C.muted);
+    rect(PR_M, height - 28, inner, 1, PR_C.soft);
+    text('Generated ' + rep.asOn + ' · Otto Transport System', PR_M, height - 13, prFont_(10), PR_C.muted);
+    if (pageCount > 1) text('Page ' + pageNo + ' of ' + pageCount, right, height - 13, prFont_(10), PR_C.muted, 'right');
+    return cv;
+  }
+
+  // A small PDF file with one full-page picture per A4 landscape page
+  function prPdfBlob_(jpegs) {
+    var parts = [], offsets = [], length = 0;
+    function add(x) {
+      if (typeof x === 'string') { var b = new Uint8Array(x.length); for (var i = 0; i < x.length; i++) b[i] = x.charCodeAt(i) & 255; x = b; }
+      parts.push(x); length += x.length;
+    }
+    function obj(n, body) { offsets[n] = length; add(n + ' 0 obj\n' + body); }
+    var kids = jpegs.map(function (j, i) { return (3 + i * 3) + ' 0 R'; }).join(' ');
+    add('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+    obj(2, '<< /Type /Pages /Count ' + jpegs.length + ' /Kids [' + kids + '] >>\nendobj\n');
+    jpegs.forEach(function (j, i) {
+      var p = 3 + i * 3, draw = 'q 841.89 0 0 595.28 0 0 cm /Im0 Do Q';
+      obj(p, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 841.89 595.28] /Resources << /XObject << /Im0 ' + (p + 2) + ' 0 R >> >> /Contents ' + (p + 1) + ' 0 R >>\nendobj\n');
+      obj(p + 1, '<< /Length ' + draw.length + ' >>\nstream\n' + draw + '\nendstream\nendobj\n');
+      obj(p + 2, '<< /Type /XObject /Subtype /Image /Width ' + j.w + ' /Height ' + j.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + j.bytes.length + ' >>\nstream\n');
+      add(j.bytes); add('\nendstream\nendobj\n');
+    });
+    var start = length, count = 3 + jpegs.length * 3, xref = 'xref\n0 ' + count + '\n0000000000 65535 f \n';
+    for (var n = 1; n < count; n++) xref += ('0000000000' + offsets[n]).slice(-10) + ' 00000 n \n';
+    add(xref + 'trailer\n<< /Size ' + count + ' /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF');
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+
+  function prSaveBlob_(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+  }
+  function prFileName_(ext) { return 'Pending_Request_Report_' + timestampForFileName_() + ext; }
+
+  function prDownloadPdf_(rep) {
+    var pages = prPaginate_(prMeasure_(rep), PR_H);
+    var jpegs = pages.map(function (rows, i) {
+      var cv = prDrawPage_(rep, rows, i + 1, pages.length, PR_H, 2.5);
+      var bin = atob(cv.toDataURL('image/jpeg', 0.93).split(',')[1]);
+      var bytes = new Uint8Array(bin.length);
+      for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      var out = { bytes: bytes, w: cv.width, h: cv.height };
+      cv.width = cv.height = 0;   // frees memory on phones
+      return out;
+    });
+    prSaveBlob_(prPdfBlob_(jpegs), prFileName_('.pdf'));
+  }
+
+  // One long picture with every row. A very long list becomes a few pictures so the text stays readable.
+  function prDownloadImage_(rep) {
+    var pages = prPaginate_(prMeasure_(rep), 6000), base = prFileName_('');
+    pages.forEach(function (rows, i) {
+      var h = (i ? PR_HEAD_NEXT : PR_HEAD_FIRST) + PR_TH + PR_FOOT;
+      rows.forEach(function (r) { h += r.h; });
+      // Phones refuse pictures above about 16 million pixels
+      var scale = Math.min(2, Math.sqrt(16000000 / (PR_W * h)));
+      prDrawPage_(rep, rows, i + 1, pages.length, h, scale).toBlob(function (blob) {
+        if (!blob) { window.alert('The image could not be created. Please use Download PDF.'); return; }
+        setTimeout(function () { prSaveBlob_(blob, base + (pages.length > 1 ? '_part' + (i + 1) : '') + '.png'); }, i * 600);
+      }, 'image/png');
+    });
+  }
+
+  function prExportCsv_(rep) {
+    downloadCsv_('Pending_Request_Report',
+      ['S.No', 'Request ID', 'Requested On', 'Requested By', 'Mobile', 'Department', 'From', 'To', 'Required On', 'Overdue', 'Vehicle Type', 'Sub Type', 'Passenger / Load Count', 'Purpose', 'Goods Description', 'Priority', 'Waiting', 'Remarks'],
+      rep.rows.map(function (r, i) {
+        return [i + 1, r.id, prNice_(r.raised), r.by, r.mobile, r.dept, r.from, r.to, prNice_(r.required), r.overdue ? mrDur_(r.overdue) : '',
+          r.type, r.subType, r.load, r.purpose, r.goods, r.priority, mrDur_(r.waiting), r.remarks];
+      }));
+  }
+
   function loadManagementReport() {
     var page = document.getElementById('page');
     page.textContent = '';
@@ -3368,6 +3716,7 @@
         '<h2>Management Report</h2>' +
         '<div class="mr-export-btns">' +
           '<button type="button" class="outline" id="mrCsvBtn" disabled>Export as CSV</button>' +
+          '<button type="button" class="outline" id="mrImgBtn" disabled hidden>Download Image</button>' +
           '<button type="button" id="mrPdfBtn" disabled>Export as PDF</button>' +
         '</div>' +
       '</div>' +
@@ -3378,8 +3727,8 @@
         '<button type="button" class="outline" data-q="month">This Month</button>' +
       '</div>' +
       '<div class="mr-filter-row">' +
-        '<div class="filter-field"><label for="mrFrom">From</label><input type="date" id="mrFrom"></div>' +
-        '<div class="filter-field"><label for="mrTo">To</label><input type="date" id="mrTo"></div>' +
+        '<div class="filter-field" id="mrFromWrap"><label for="mrFrom">From</label><input type="date" id="mrFrom"></div>' +
+        '<div class="filter-field" id="mrToWrap"><label for="mrTo">To</label><input type="date" id="mrTo"></div>' +
         '<div class="filter-field"><label for="mrDept">Department</label><select id="mrDept"></select></div>' +
         '<button type="button" id="mrApplyBtn">Apply</button>' +
       '</div>';
@@ -3387,7 +3736,8 @@
 
     var tabs = el('div', 'mr-tabs');
     tabs.innerHTML = '<button type="button" data-tab="summary" class="mr-tab-on">Summary</button>' +
-      '<button type="button" data-tab="timeline" class="mr-tab">Timeline Summary</button>';
+      '<button type="button" data-tab="timeline" class="mr-tab">Timeline Summary</button>' +
+      '<button type="button" data-tab="pending" class="mr-tab">Pending Requests</button>';
     page.appendChild(tabs);
 
     var msg = el('p', 'msg muted', '');
@@ -3396,23 +3746,71 @@
     page.appendChild(out);
 
     var current = null;
+    var pending = null;          // { requests, nowMs } for the Pending Requests tab
+    var pendingLoad = 0;
     var activeTab = 'summary';
+    var notes = { report: null, pending: null };   // each data set keeps its own message
+    function setNote(which, text, bad) {
+      notes[which] = { text: text, bad: !!bad };
+      showNote();
+    }
+    function showNote() {
+      var n = notes[activeTab === 'pending' ? 'pending' : 'report'] || { text: '' };
+      msg.className = n.bad ? 'msg bad' : 'msg muted';
+      msg.textContent = n.text;
+    }
+    function pendingReport() {
+      var deptName = deptEl.value && deptEl.selectedIndex >= 0 ? deptEl.options[deptEl.selectedIndex].textContent : '';
+      return prBuild_(pending.requests, pending.nowMs, deptEl.value, deptName);
+    }
     function renderOut() {
+      var isPending = activeTab === 'pending';
       out.textContent = '';
-      if (!current) return;
-      out.appendChild(activeTab === 'timeline' ? mrBuildTimelineScreen_(current) : mrBuildScreen_(current));
       Array.prototype.forEach.call(tabs.querySelectorAll('button'), function (b) {
         b.className = b.getAttribute('data-tab') === activeTab ? 'mr-tab-on' : 'mr-tab';
       });
+      // Pending Requests always shows everything still open, so the dates do not apply there
+      ['mrQuick', 'mrFromWrap', 'mrToWrap'].forEach(function (id) { document.getElementById(id).hidden = isPending; });
+      imgBtn.hidden = !isPending;
+      pdfBtn.textContent = isPending ? 'Download PDF' : 'Export as PDF';
+      applyBtn.textContent = isPending ? 'Refresh' : 'Apply';
+      showNote();
+      if (isPending) {
+        var rep = pending ? pendingReport() : null;
+        csvBtn.disabled = pdfBtn.disabled = imgBtn.disabled = !(rep && rep.rows.length);
+        if (rep) prRenderScreen_(out, rep);
+        return;
+      }
+      csvBtn.disabled = pdfBtn.disabled = !current;
+      if (current) out.appendChild(activeTab === 'timeline' ? mrBuildTimelineScreen_(current) : mrBuildScreen_(current));
+    }
+    function loadPending() {
+      var thisLoad = ++pendingLoad;
+      pending = null;
+      setNote('pending', 'Loading pending requests...');
+      renderOut();
+      callBackend('getGvRequests', [state.token], null,
+        function (res) {
+          if (thisLoad !== pendingLoad || !document.body.contains(out)) return;
+          pending = { requests: res.data.requests || [], nowMs: prNowMs_() };
+          resetPage_('mrPendBody');
+          setNote('pending', '');
+          if (activeTab === 'pending') renderOut();
+        },
+        function (err) {
+          if (thisLoad !== pendingLoad || !document.body.contains(out)) return;
+          if (isSessionError(err)) { showLogin(err); return; }
+          setNote('pending', err, true);
+        });
     }
     tabs.addEventListener('click', function (e) {
       var t = e.target && e.target.getAttribute && e.target.getAttribute('data-tab');
       if (!t) return;
       activeTab = t;
-      renderOut();
+      if (t === 'pending') loadPending(); else renderOut();
     });
     var fromEl = document.getElementById('mrFrom'), toEl = document.getElementById('mrTo'), deptEl = document.getElementById('mrDept');
-    var csvBtn = document.getElementById('mrCsvBtn'), pdfBtn = document.getElementById('mrPdfBtn'), applyBtn = document.getElementById('mrApplyBtn');
+    var csvBtn = document.getElementById('mrCsvBtn'), pdfBtn = document.getElementById('mrPdfBtn'), imgBtn = document.getElementById('mrImgBtn'), applyBtn = document.getElementById('mrApplyBtn');
 
     function markQuick() {
       Array.prototype.forEach.call(document.querySelectorAll('#mrQuick button'), function (b) {
@@ -3423,23 +3821,22 @@
     }
 
     function load() {
-      if (!fromEl.value || !toEl.value) { msg.className = 'msg bad'; msg.textContent = 'Choose both dates.'; return; }
-      if (fromEl.value > toEl.value) { msg.className = 'msg bad'; msg.textContent = 'From date cannot be after To date.'; return; }
+      if (!fromEl.value || !toEl.value) { setNote('report', 'Choose both dates.', true); return; }
+      if (fromEl.value > toEl.value) { setNote('report', 'From date cannot be after To date.', true); return; }
       markQuick();
-      msg.className = 'msg muted'; msg.textContent = 'Loading report...';
-      csvBtn.disabled = true; pdfBtn.disabled = true;
+      setNote('report', 'Loading report...');
+      if (activeTab !== 'pending') { csvBtn.disabled = true; pdfBtn.disabled = true; }
       var thisLoad = ++state.loadCounter;
       callBackend('getManagementReport', [state.token, { fromDate: fromEl.value, toDate: toEl.value, departmentId: deptEl.value }], applyBtn,
         function (res) {
           if (thisLoad !== state.loadCounter || state.current !== 'managementReport') return;
           current = res.data;
-          msg.textContent = '';
-          renderOut();
-          csvBtn.disabled = false; pdfBtn.disabled = false;
+          setNote('report', '');
+          if (activeTab !== 'pending') renderOut();
         },
         function (err) {
           if (isSessionError(err)) { showLogin(err); return; }
-          msg.className = 'msg bad'; msg.textContent = err;
+          setNote('report', err, true);
         });
     }
 
@@ -3450,10 +3847,20 @@
       fromEl.value = r.from; toEl.value = r.to;
       load();
     });
-    applyBtn.addEventListener('click', load);
-    deptEl.addEventListener('change', load);
-    csvBtn.addEventListener('click', function () { if (current) mrExportCsv_(current); });
-    pdfBtn.addEventListener('click', function () { if (current) mrExportPdf_(current, pdfBtn, activeTab); });
+    applyBtn.addEventListener('click', function () { if (activeTab === 'pending') loadPending(); else load(); });
+    deptEl.addEventListener('change', function () {
+      if (activeTab === 'pending' && pending) { resetPage_('mrPendBody'); renderOut(); }
+      load();
+    });
+    csvBtn.addEventListener('click', function () {
+      if (activeTab === 'pending') { if (pending) prExportCsv_(pendingReport()); return; }
+      if (current) mrExportCsv_(current);
+    });
+    pdfBtn.addEventListener('click', function () {
+      if (activeTab === 'pending') { if (pending) prDownloadPdf_(pendingReport()); return; }
+      if (current) mrExportPdf_(current, pdfBtn, activeTab);
+    });
+    imgBtn.addEventListener('click', function () { if (pending) prDownloadImage_(pendingReport()); });
 
     var today = mrQuickRange_('today');
     fromEl.value = today.from; toEl.value = today.to;
