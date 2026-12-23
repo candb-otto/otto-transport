@@ -3719,7 +3719,7 @@
     tabs.innerHTML = '<button type="button" data-tab="summary" class="mr-tab-on">Summary</button>' +
       '<button type="button" data-tab="timeline" class="mr-tab">Timeline Summary</button>' +
       '<button type="button" data-tab="pending" class="mr-tab">Pending Requests</button>';
-    page.appendChild(tabs);
+    page.insertBefore(tabs, controls);   // report tabs sit above the filters
 
     var msg = el('p', 'msg muted', '');
     page.appendChild(msg);
