@@ -597,8 +597,10 @@
   .mr-pend-table th, .mr-pend-table td { text-align: left; vertical-align: top; }
   .mr-pend-table td { white-space: normal; min-width: 84px; }
   .mr-pend-table td:first-child { min-width: 0; }
-  .mr-pl-bold { font-weight: 700; white-space: nowrap; }
+  .mr-pl-bold { font-weight: 700; }
+  .mr-pend-table td:nth-child(2), .mr-pend-table td:nth-child(6) { min-width: 116px; }
+  .mr-pl-good, .mr-pl-bad { white-space: nowrap; }
   .mr-pl-muted { color: var(--muted); font-size: 0.82rem; }
   .mr-pl-bad { color: #c8463b; font-weight: 700; font-size: 0.82rem; }
   .mr-pl-pill { background: #fbe4e1; color: #c8463b; font-weight: 700; font-size: 0.8rem; border-radius: 10px; padding: 1px 9px; }
-  .mr-pend-bad { color: #c8463b; }
+  .mr-pl-good { color: #2e7d4f; font-weight: 700; font-size: 0.82rem; }

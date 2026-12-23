@@ -3361,8 +3361,7 @@
   // ----- Pending Requests (vehicle not yet allotted): every open request, no date limit -----
 
   var PR_TITLE = 'Pending Request Report';
-  var PR_NOTE = 'All requests with status Pending or Approved that have no vehicle allotted yet, whatever date they were raised. Overdue = required date and time has already passed. Waiting = time since the request was raised.';
-  var PR_C = { brand: '#f8a51a', ink: '#0b2014', muted: '#5f6b7a', band: '#e6f0e9', line: '#dce2ea', soft: '#eceeef', bad: '#c8463b', badSoft: '#fbe4e1' };
+  var PR_C = { brand: '#f8a51a', ink: '#0b2014', muted: '#5f6b7a', band: '#e6f0e9', line: '#dce2ea', soft: '#eceeef', bad: '#c8463b', badSoft: '#fbe4e1', good: '#2e7d4f' };
 
   // India wall-clock time is kept in the UTC fields, so it is right on any device
   function prNowMs_() { return Date.now() + 330 * 60000; }
@@ -3387,7 +3386,7 @@
       ' ' + mrPad2_(h % 12 || 12) + ':' + mrPad2_(d.getUTCMinutes()) + (h < 12 ? ' AM' : ' PM');
   }
 
-  // Turns the request list into the report: only vehicle-not-allotted rows, earliest required first
+  // Turns the request list into the report: only vehicle-not-allotted rows, latest required date first
   function prBuild_(requests, nowMs, deptId, deptName) {
     var rows = requests.filter(function (r) {
       return r.allocatable && (!deptId || String(r.departmentId).trim() === deptId);
@@ -3396,44 +3395,46 @@
       // A request without a time counts as due at the end of that day
       var required = prMs_(r.requiredDate, r.requiredTime || '23:59');
       return {
-        id: String(r.requestId), raised: raised, required: required,
+        raised: raised, required: required,
         by: String(r.requestedByName || ''), mobile: String(r.requestedByMobile || ''), dept: String(r.departmentName || ''),
         from: String(r.fromLocationName || ''), to: String(r.toLocationName || ''),
         type: String(r.requiredType || ''), subType: String(r.requiredSubType || ''), load: String(r.requiredCapacity || ''),
         purpose: String(r.purpose || ''), goods: String(r.goodsDescription || ''), remarks: String(r.remarks || ''),
         priority: String(r.priority || 'Normal'), urgent: /^urgent$/i.test(String(r.priority || '').trim()),
         waiting: raised === null ? null : Math.max(0, nowMs - raised),
-        overdue: required !== null && required < nowMs ? nowMs - required : 0
+        due: required === null ? null : required - nowMs   // minus = overdue, plus = upcoming
       };
     }).sort(function (a, b) {
-      var x = a.required === null ? Infinity : a.required, y = b.required === null ? Infinity : b.required;
-      return x === y ? (a.id < b.id ? -1 : 1) : (x < y ? -1 : 1);
+      // Latest required date first; rows without a date go last
+      var x = a.required === null ? -Infinity : a.required, y = b.required === null ? -Infinity : b.required;
+      return x === y ? (b.raised || 0) - (a.raised || 0) : (x > y ? -1 : 1);
     });
-    var longest = null;
-    rows.forEach(function (r) { if (r.waiting !== null && (longest === null || r.waiting > longest)) longest = r.waiting; });
     return {
-      rows: rows, asOn: prNice_(nowMs), deptName: deptName || 'All Departments',
-      kpis: [
-        { label: 'Total Pending', value: String(rows.length), note: 'Vehicle not yet allotted' },
-        { label: 'Urgent', value: String(rows.filter(function (r) { return r.urgent; }).length), note: 'Priority marked Urgent' },
-        { label: 'Overdue', value: String(rows.filter(function (r) { return r.overdue; }).length), note: 'Required time already passed', bad: true },
-        { label: 'Longest Waiting', value: mrDur_(longest), note: 'Since the request was raised' }
-      ]
+      rows: rows, asOn: prNice_(nowMs), deptName: deptName || 'All Departments'
     };
   }
 
+  // 'Overdue 1d 4h' or 'Upcoming 2d 3h', against the required date and time
+  function prDue_(r) {
+    if (r.due === null) return '–';
+    return (r.due < 0 ? 'Overdue ' : 'Upcoming ') + mrDur_(r.due);
+  }
+
   // One definition of the columns, used by the screen, the PDF and the image.
-  // get() returns lines: { t: text, k: 'bold' | 'muted' | 'bad' | 'pill' }
+  // get() returns lines: { t: text, k: 'bold' | 'muted' | 'bad' | 'good' | 'pill' }
   var PR_COLS = [
     { h: 'S.No', w: 34, get: function (r, i) { return [{ t: String(i + 1) }]; } },
-    { h: 'Request ID', w: 76, get: function (r) { return [{ t: r.id, k: 'bold' }]; } },
     { h: 'Requested On', w: 86, get: function (r) { return [{ t: prNice_(r.raised) }]; } },
     { h: 'Requested By', w: 116, get: function (r) { return [{ t: r.by }, { t: r.mobile, k: 'muted' }]; } },
     { h: 'Department', w: 100, get: function (r) { return [{ t: r.dept || '–' }]; } },
     { h: 'From → To', w: 172, get: function (r) { return [{ t: r.from }, { t: '→ ' + r.to }]; } },
-    { h: 'Required On', w: 104, get: function (r) { return [{ t: prNice_(r.required), k: 'bold' }, { t: r.overdue ? 'Overdue ' + mrDur_(r.overdue) : '', k: 'bad' }]; } },
+    { h: 'Required On', w: 88, get: function (r) { return [{ t: prNice_(r.required), k: 'bold' }]; } },
+    { h: 'Overdue / Upcoming', w: 124, get: function (r) {
+      if (r.due === null) return [{ t: '–' }];
+      return [{ t: prDue_(r), k: r.due < 0 ? 'bad' : 'good' }];
+    } },
     { h: 'Vehicle / Load', w: 98, get: function (r) { return [{ t: r.type + (r.subType ? ' (' + r.subType + ')' : '') }, { t: r.load ? 'Count: ' + r.load : '', k: 'muted' }]; } },
-    { h: 'Purpose', w: 144, get: function (r) { return [{ t: r.purpose }, { t: r.goods, k: 'muted' }]; } },
+    { h: 'Purpose', w: 112, get: function (r) { return [{ t: r.purpose }, { t: r.goods, k: 'muted' }]; } },
     { h: 'Priority', w: 64, get: function (r) { return [{ t: r.priority, k: r.urgent ? 'pill' : '' }]; } },
     { h: 'Waiting', w: 65, get: function (r) { return [{ t: mrDur_(r.waiting), k: 'bold' }]; } }
   ];
@@ -3447,15 +3448,7 @@
       var d = el('div', '', x[0]); d.appendChild(el('b', '', x[1])); bar.appendChild(d);
     });
     doc.appendChild(bar);
-    var g = mrKpiGrid_(4);
-    g.style.marginTop = '14px';
-    rep.kpis.forEach(function (k) {
-      var card = mrKpi_(k.label, k.value, mrNote_(k.note));
-      if (k.bad && k.value !== '0') card.querySelector('.mr-kpi-value').classList.add('mr-pend-bad');
-      g.appendChild(card);
-    });
-    doc.appendChild(g);
-    doc.appendChild(mrSection_('Vehicle Not Yet Allotted', 'earliest required date first'));
+    doc.appendChild(mrSection_('Vehicle Not Yet Allotted', 'latest required date first'));
 
     var wrap = el('div', 'mr-table-wrap table-wrap'), t = el('table', 'mr-table mr-pend-table');
     var thead = el('thead'), htr = el('tr'), tb = el('tbody');
@@ -3463,7 +3456,6 @@
     thead.appendChild(htr); t.appendChild(thead);
     tb.id = 'mrPendBody';
     t.appendChild(tb); wrap.appendChild(t); doc.appendChild(wrap);
-    doc.appendChild(el('div', 'mr-foot', PR_NOTE));
     out.appendChild(doc);
 
     if (!rep.rows.length) {
@@ -3493,7 +3485,7 @@
   // --- Drawing the report (C&B theme, no logos) on a canvas; the PDF and the image share it ---
 
   var PR_W = 1123, PR_H = 794, PR_M = 32, PR_LH = 14;   // A4 landscape at 96 dpi
-  var PR_HEAD_FIRST = 254, PR_HEAD_NEXT = 50, PR_TH = 26, PR_FOOT = 58;
+  var PR_HEAD_FIRST = 174, PR_HEAD_NEXT = 50, PR_TH = 26, PR_FOOT = 42;
 
   function prFont_(size, weight) { return (weight || 400) + ' ' + size + 'px "Segoe UI", system-ui, Roboto, Arial, sans-serif'; }
 
@@ -3517,7 +3509,7 @@
     return lines;
   }
 
-  function prLineFont_(k) { return prFont_(k === 'muted' ? 10 : 10.5, k === 'bold' || k === 'bad' || k === 'pill' ? 700 : 400); }
+  function prLineFont_(k) { return prFont_(k === 'muted' ? 10 : 10.5, k === 'bold' || k === 'bad' || k === 'good' || k === 'pill' ? 700 : 400); }
 
   // Wraps every cell once, giving each row its height
   function prMeasure_(rep) {
@@ -3587,16 +3579,8 @@
       ctx.fillStyle = PR_C.band; prRound_(ctx, PR_M, 104, inner, 28, 6); ctx.fill();
       pair('As on: ', rep.asOn, PR_M + 12, 122);
       pair('Department: ', rep.deptName, right - 12, 122, 'right');
-      var gap = 12, tw = (inner - gap * 3) / 4;
-      rep.kpis.forEach(function (k, i) {
-        var x = PR_M + i * (tw + gap);
-        ctx.strokeStyle = PR_C.line; ctx.lineWidth = 1; prRound_(ctx, x + 0.5, 142.5, tw - 1, 74, 10); ctx.stroke();
-        text(k.label, x + 14, 161, prFont_(12.5, 600));
-        text(k.value, x + 14, 189, '900 26px "Segoe UI Black", "Segoe UI", system-ui, Roboto, Arial, sans-serif', k.bad && k.value !== '0' ? PR_C.bad : PR_C.ink);
-        text(k.note, x + 14, 207, prFont_(11), PR_C.muted);
-      });
-      text('Vehicle Not Yet Allotted', PR_M, 240, prFont_(15, 700));
-      text('earliest required date first', right, 240, prFont_(11), PR_C.muted, 'right');
+      text('Vehicle Not Yet Allotted', PR_M, 160, prFont_(15, 700));
+      text('latest required date first', right, 160, prFont_(11), PR_C.muted, 'right');
       y = PR_HEAD_FIRST;
     } else {
       text(PR_TITLE, PR_M, 34, prFont_(12, 700));
@@ -3620,7 +3604,7 @@
             ctx.fillStyle = PR_C.badSoft; prRound_(ctx, tx, ly - 11, ctx.measureText(ln.t).width + 12, 15, 7); ctx.fill();
             tx += 6;
           }
-          text(ln.t, tx, ly, font, ln.k === 'muted' ? PR_C.muted : (ln.k === 'bad' || ln.k === 'pill' ? PR_C.bad : PR_C.ink));
+          text(ln.t, tx, ly, font, ln.k === 'muted' ? PR_C.muted : (ln.k === 'bad' || ln.k === 'pill' ? PR_C.bad : (ln.k === 'good' ? PR_C.good : PR_C.ink)));
         });
         x += PR_COLS[ci].w;
       });
@@ -3628,7 +3612,6 @@
       rect(PR_M, y - 1, inner, 1, PR_C.soft);
     });
 
-    text(PR_NOTE, PR_M, height - 38, prFont_(9.5), PR_C.muted);
     rect(PR_M, height - 28, inner, 1, PR_C.soft);
     text('Generated ' + rep.asOn + ' · Otto Transport System', PR_M, height - 13, prFont_(10), PR_C.muted);
     if (pageCount > 1) text('Page ' + pageNo + ' of ' + pageCount, right, height - 13, prFont_(10), PR_C.muted, 'right');
@@ -3699,9 +3682,9 @@
 
   function prExportCsv_(rep) {
     downloadCsv_('Pending_Request_Report',
-      ['S.No', 'Request ID', 'Requested On', 'Requested By', 'Mobile', 'Department', 'From', 'To', 'Required On', 'Overdue', 'Vehicle Type', 'Sub Type', 'Passenger / Load Count', 'Purpose', 'Goods Description', 'Priority', 'Waiting', 'Remarks'],
+      ['S.No', 'Requested On', 'Requested By', 'Mobile', 'Department', 'From', 'To', 'Required On', 'Overdue / Upcoming', 'Vehicle Type', 'Sub Type', 'Passenger / Load Count', 'Purpose', 'Goods Description', 'Priority', 'Waiting', 'Remarks'],
       rep.rows.map(function (r, i) {
-        return [i + 1, r.id, prNice_(r.raised), r.by, r.mobile, r.dept, r.from, r.to, prNice_(r.required), r.overdue ? mrDur_(r.overdue) : '',
+        return [i + 1, prNice_(r.raised), r.by, r.mobile, r.dept, r.from, r.to, prNice_(r.required), prDue_(r),
           r.type, r.subType, r.load, r.purpose, r.goods, r.priority, mrDur_(r.waiting), r.remarks];
       }));
   }
