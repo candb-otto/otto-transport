@@ -3360,7 +3360,7 @@
 
   // ----- Pending Requests (vehicle not yet allotted): every open request, no date limit -----
 
-  var PR_TITLE = 'Pending Request Report';
+  var PR_TITLE = 'Pending Vehicle Request Report';
   var PR_C = { brand: '#f8a51a', ink: '#0b2014', muted: '#5f6b7a', band: '#e6f0e9', line: '#dce2ea', soft: '#eceeef', bad: '#c8463b', badSoft: '#fbe4e1', good: '#2e7d4f' };
 
   // India wall-clock time is kept in the UTC fields, so it is right on any device
@@ -3386,7 +3386,7 @@
       ' ' + mrPad2_(h % 12 || 12) + ':' + mrPad2_(d.getUTCMinutes()) + (h < 12 ? ' AM' : ' PM');
   }
 
-  // Turns the request list into the report: only vehicle-not-allotted rows, latest required date first
+  // Turns the request list into the report: only vehicle-not-allotted rows, earliest required date first
   function prBuild_(requests, nowMs, deptId, deptName) {
     var rows = requests.filter(function (r) {
       return r.allocatable && (!deptId || String(r.departmentId).trim() === deptId);
@@ -3405,9 +3405,9 @@
         due: required === null ? null : required - nowMs   // minus = overdue, plus = upcoming
       };
     }).sort(function (a, b) {
-      // Latest required date first; rows without a date go last
-      var x = a.required === null ? -Infinity : a.required, y = b.required === null ? -Infinity : b.required;
-      return x === y ? (b.raised || 0) - (a.raised || 0) : (x > y ? -1 : 1);
+      // Earliest required date first (who needs a vehicle first); rows without a date go last
+      var x = a.required === null ? Infinity : a.required, y = b.required === null ? Infinity : b.required;
+      return x === y ? (a.raised || 0) - (b.raised || 0) : (x < y ? -1 : 1);
     });
     return {
       rows: rows, asOn: prNice_(nowMs), deptName: deptName || 'All Departments'
@@ -3448,7 +3448,7 @@
       var d = el('div', '', x[0]); d.appendChild(el('b', '', x[1])); bar.appendChild(d);
     });
     doc.appendChild(bar);
-    doc.appendChild(mrSection_('Vehicle Not Yet Allotted', 'latest required date first'));
+    doc.appendChild(mrSection_('Vehicle Not Yet Allotted', 'earliest required date first'));
 
     var wrap = el('div', 'mr-table-wrap table-wrap'), t = el('table', 'mr-table mr-pend-table');
     var thead = el('thead'), htr = el('tr'), tb = el('tbody');
@@ -3580,7 +3580,7 @@
       pair('As on: ', rep.asOn, PR_M + 12, 122);
       pair('Department: ', rep.deptName, right - 12, 122, 'right');
       text('Vehicle Not Yet Allotted', PR_M, 160, prFont_(15, 700));
-      text('latest required date first', right, 160, prFont_(11), PR_C.muted, 'right');
+      text('earliest required date first', right, 160, prFont_(11), PR_C.muted, 'right');
       y = PR_HEAD_FIRST;
     } else {
       text(PR_TITLE, PR_M, 34, prFont_(12, 700));
@@ -3612,8 +3612,6 @@
       rect(PR_M, y - 1, inner, 1, PR_C.soft);
     });
 
-    rect(PR_M, height - 28, inner, 1, PR_C.soft);
-    text('Generated ' + rep.asOn + ' · Otto Transport System', PR_M, height - 13, prFont_(10), PR_C.muted);
     if (pageCount > 1) text('Page ' + pageNo + ' of ' + pageCount, right, height - 13, prFont_(10), PR_C.muted, 'right');
     return cv;
   }
@@ -3649,7 +3647,7 @@
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
   }
-  function prFileName_(ext) { return 'Pending_Request_Report_' + timestampForFileName_() + ext; }
+  function prFileName_(ext) { return 'Pending_Vehicle_Request_Report_' + timestampForFileName_() + ext; }
 
   function prDownloadPdf_(rep) {
     var pages = prPaginate_(prMeasure_(rep), PR_H);
@@ -3681,7 +3679,7 @@
   }
 
   function prExportCsv_(rep) {
-    downloadCsv_('Pending_Request_Report',
+    downloadCsv_('Pending_Vehicle_Request_Report',
       ['S.No', 'Requested On', 'Requested By', 'Mobile', 'Department', 'From', 'To', 'Required On', 'Overdue / Upcoming', 'Vehicle Type', 'Sub Type', 'Passenger / Load Count', 'Purpose', 'Goods Description', 'Priority', 'Waiting', 'Remarks'],
       rep.rows.map(function (r, i) {
         return [i + 1, prNice_(r.raised), r.by, r.mobile, r.dept, r.from, r.to, prNice_(r.required), prDue_(r),
